@@ -22,7 +22,7 @@ async function runSurface(surface) {
   let requests = 0;
   const state = { signals: [], signalLog: [] };
   const context = vm.createContext({
-    ...claude, apiKey, selectedAssets: assets, budget: 10000, riskPct: 3, leverage: 2,
+    ...claude, connection: { provider: "claude" }, apiKey, selectedAssets: assets, budget: 10000, riskPct: 3, leverage: 2,
     console: { log, error: log, warn: log }, setTimeout,
     useCallback: fn => fn,
     fetch: async (url, init) => {

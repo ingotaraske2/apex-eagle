@@ -87,7 +87,7 @@ test("truncated responses are rejected even when their text is parseable JSON", 
 test("browser exhausts invalid attempts with a visible error and complete iteration history", async () => {
   let outcome, error, loading, requests = 0;
   const context = vm.createContext({
-    ...claude, selectedAssets: ["AMD"], apiKey: "test-key", budget: 10000, riskPct: 3, leverage: 2,
+    ...claude, connection: { provider: "claude" }, selectedAssets: ["AMD"], apiKey: "test-key", budget: 10000, riskPct: 3, leverage: 2,
     fetchGroundedQuotes: async () => ({}), formatQuoteAnchors: () => "No anchors",
     safeParseJson: JSON.parse,
     callApi: async () => { requests++; return textResponse('{"signals":[]}'); },

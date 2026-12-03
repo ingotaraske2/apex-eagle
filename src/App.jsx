@@ -1,4 +1,8 @@
 import { useState, useRef, useEffect, useCallback } from "react";
+import WorkerConnectionForm, { LOCAL_WORKER_URL } from "./WorkerConnectionForm.jsx";
+import { runWorkerAdvisory, resumeWorkerAdvisory, findRecentWorkerAdvisory, readPendingWorkerJob, savePendingWorkerJob, clearPendingWorkerJob, saveWorkerSnapshot, readWorkerSnapshot, signOutWorker } from "../shared/local-worker.mjs";
+import { fetchMarketSnapshot, marketContext } from "../shared/market-data.mjs";
+import { buildLocalSignals } from "../shared/local-signals.mjs";
 import { SIGNAL_MODEL, thinkingOptions, responseDiagnostics, assertCompleteResponse } from "../shared/claude.mjs";
 
 // ── AUTH CONFIG ────────────────────────────────────────────────────────────────
@@ -101,7 +105,7 @@ function calcRSI(closes, period = 14) {
       const d = closes[j] - closes[j - 1];
       d > 0 ? (g += d) : (l -= d);
     }
-    return 100 - 100 / (1 + (l === 0 ? 100 : g / l));
+    return g === 0 && l === 0 ? 50 : l === 0 ? 100 : 100 - 100 / (1 + g / l);
   });
 }
 
@@ -164,6 +168,12 @@ function normalizeQuoteMap(rawQuotes) {
     };
     return acc;
   }, {});
+}
+
+// Pretty-print the model's JSON answer for display; fall back to the raw text.
+function formatModelAnswer(answer) {
+  try { return JSON.stringify(JSON.parse(answer), null, 2); }
+  catch { return answer; }
 }
 
 function quoteMismatch(modelPrice, quotePrice) {
@@ -408,7 +418,8 @@ function Eagle({ size = 44 }) {
 }
 
 // ── LOGIN SCREEN ───────────────────────────────────────────────────────────────
-function LoginScreen({ onSignIn }) {
+function LoginScreen({ onSignIn, onWorkerSignIn }) {
+  const [localLogin, setLocalLogin] = useState(false);
   const [loading, setLoading] = useState(false);
   const [authError, setAuthError] = useState(null);
 
@@ -444,13 +455,12 @@ function LoginScreen({ onSignIn }) {
         <div style={{ fontFamily: FONT_DISPLAY, fontSize: "36px", fontWeight: 800, color: C.text, letterSpacing: "0.18em", marginBottom: 8 }}>APEX EAGLE</div>
         <div style={{ fontSize: 12, color: C.muted, letterSpacing: "0.22em", marginBottom: 40, textTransform: "uppercase" }}>AI Trading Co-Pilot</div>
 
-        <div style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 12, padding: 32, marginBottom: 16 }}>
-          <p style={{ fontSize: 14, color: C.textDim, lineHeight: 1.7, marginBottom: 28 }}>
-            Sign in with your Google account to get started. Everyone can use APEX Eagle — you just need a free{" "}
-            <a href="https://console.anthropic.com" target="_blank" rel="noreferrer">Anthropic API key</a>.
-          </p>
+        <div style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 12, padding: "clamp(20px, 5vw, 32px)", marginBottom: 16 }}>
+          {!localLogin && <p style={{ fontSize: 14, color: C.textDim, lineHeight: 1.7, marginBottom: 28 }}>
+            Sign in to get started, then choose Claude with your own API key or connect your local YUnit worker.
+          </p>}
 
-          <button
+          {localLogin ? <WorkerConnectionForm theme={C} onConnect={onWorkerSignIn} /> : <button
             onClick={handleGoogleSignIn}
             disabled={loading}
             style={{
@@ -478,7 +488,8 @@ function LoginScreen({ onSignIn }) {
                 Sign in with Google
               </>
             )}
-          </button>
+          </button>}
+          <button type="button" onClick={() => setLocalLogin(value => !value)} style={{ width: "100%", marginTop: 14, padding: 12, border: `1px solid ${C.border}`, borderRadius: 8, background: "transparent", color: C.textDim, cursor: "pointer" }}>{localLogin ? "Use Google sign-in" : "Sign in with local worker"}</button>
 
           {authError && (
             <p style={{ fontSize: 13, color: C.sell, marginTop: 16, lineHeight: 1.55 }}>
@@ -497,8 +508,9 @@ function LoginScreen({ onSignIn }) {
 }
 
 // ── API KEY PROMPT ─────────────────────────────────────────────────────────────
-function ApiKeyPrompt({ user, onSetKey, onLogout }) {
-  const [keyInput, setKeyInput] = useState("");
+function ApiKeyPrompt({ user, onSetKey, onConnectWorker, onLogout, onCancel, workerConnection, initialProvider = "local" }) {
+  const [provider, setProvider] = useState(initialProvider === "claude" ? "claude" : "local");
+  const [keyInput, setKeyInput] = useState(() => localStorage.getItem("apex_anthropic_key") || "");
   const [validating, setValidating] = useState(false);
   const [keyError, setKeyError] = useState(null);
 
@@ -548,6 +560,11 @@ function ApiKeyPrompt({ user, onSetKey, onLogout }) {
         </div>
 
         <div style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 12, padding: 28 }}>
+          <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 16 }}>Choose your AI provider</div>
+          <div role="group" aria-label="AI provider" style={{ display: "flex", gap: 10, marginBottom: 20 }}>
+            {[{ id: "local", label: "Local worker" }, { id: "claude", label: "Claude API key" }].map(item => <button key={item.id} type="button" aria-pressed={provider === item.id} disabled={validating} onClick={() => setProvider(item.id)} style={{ flex: 1, padding: 12, border: `1px solid ${provider === item.id ? C.accent : C.border}`, borderRadius: 8, background: provider === item.id ? C.accentDim : C.surface, color: provider === item.id ? C.accent : C.textDim, cursor: "pointer" }}>{item.label}</button>)}
+          </div>
+          {provider === "local" ? <WorkerConnectionForm theme={C} connection={workerConnection} onConnect={onConnectWorker} /> : <>
           <p style={{ fontSize: 14, color: C.textDim, lineHeight: 1.7, marginBottom: 20 }}>
             Enter your <strong style={{ color: C.text, fontWeight: 600 }}>Anthropic API key</strong>. It is saved only in your browser's localStorage and sent exclusively to Anthropic's API.
           </p>
@@ -584,10 +601,15 @@ function ApiKeyPrompt({ user, onSetKey, onLogout }) {
             {validating ? "Validating…" : "Continue →"}
           </button>
 
+          <p style={{ fontSize: 12, color: C.muted, marginTop: 18, lineHeight: 1.7 }}>
+            Get your key at <a href="https://console.anthropic.com" target="_blank" rel="noreferrer">console.anthropic.com</a> → API Keys. Set a monthly spend cap in Settings to control costs.
+          </p>
+          </>}
+          {onCancel && <button type="button" onClick={onCancel} style={{ width: "100%", padding: 12, marginBottom: 12, marginTop: 12, color: C.textDim, background: "transparent", border: `1px solid ${C.border}`, borderRadius: 8, cursor: "pointer" }}>Back to app</button>}
           <button
             onClick={onLogout}
             style={{
-              width: "100%", padding: "10px 16px", background: "transparent", color: C.textDim,
+              width: "100%", padding: "10px 16px", marginTop: 12, background: "transparent", color: C.textDim,
               border: `1px solid ${C.border}`, borderRadius: 8,
               fontSize: 13, fontWeight: 500, cursor: "pointer",
             }}
@@ -595,9 +617,6 @@ function ApiKeyPrompt({ user, onSetKey, onLogout }) {
             ← Sign out
           </button>
 
-          <p style={{ fontSize: 12, color: C.muted, marginTop: 18, lineHeight: 1.7 }}>
-            Get your key at <a href="https://console.anthropic.com" target="_blank" rel="noreferrer">console.anthropic.com</a> → API Keys. Set a monthly spend cap in Settings to control costs.
-          </p>
         </div>
       </div>
     </div>
@@ -634,13 +653,13 @@ function GlobalStyles() {
         cursor: pointer; transition: box-shadow 0.15s;
       }
       input[type=range]::-webkit-slider-thumb:hover { box-shadow: 0 0 0 6px rgba(0,229,255,0.2); }
-      input[type=number], input[type=text], input[type=password] {
+      input[type=number], input[type=text], input[type=email], input[type=password] {
         background: ${C.surface}; border: 1px solid ${C.border}; color: ${C.text};
         font-family: ${FONT_MONO}; font-size: 14px; font-weight: 500;
         padding: 10px 12px; width: 100%; border-radius: 6px; outline: none;
         transition: border-color 0.15s, background 0.15s;
       }
-      input[type=number]:focus, input[type=text]:focus, input[type=password]:focus {
+      input[type=number]:focus, input[type=text]:focus, input[type=email]:focus, input[type=password]:focus {
         border-color: ${C.accent}; background: ${C.panel};
       }
       select {
@@ -694,9 +713,11 @@ function TradingChart({ signal }) {
     const cw = W - pad.left - pad.right;
     const ch = H - pad.top - pad.bottom;
     const cp = signal.currentPrice || closes[closes.length - 1];
-    const slP = cp * (1 - (signal.stopLossPct || 3) / 100);
-    const tpP = cp * (1 + (signal.takeProfitPct || 6) / 100);
-    const allP = [...ohlcv.flatMap(c => [c.h, c.l]), slP, tpP];
+    const direction = signal.action === "SELL" ? -1 : 1;
+    const hasLevels = signal.provider !== "local" || signal.action !== "HOLD";
+    const slP = hasLevels ? signal.stopLossPrice || cp * (1 - direction * (signal.stopLossPct || 3) / 100) : null;
+    const tpP = hasLevels ? signal.takeProfitPrice || cp * (1 + direction * (signal.takeProfitPct || 6) / 100) : null;
+    const allP = [...ohlcv.flatMap(c => [c.h, c.l]), ...[slP, tpP].filter(Number.isFinite)];
     const minP = Math.min(...allP) * 0.998;
     const maxP = Math.max(...allP) * 1.002;
     const pr = maxP - minP;
@@ -734,15 +755,15 @@ function TradingChart({ signal }) {
       ctx.fillText(lbl, pad.left - 1, yS(p) + 3);
       ctx.setLineDash([]);
     };
-    dashed(slP, "rgba(255,61,113,0.8)", "SL");
-    dashed(tpP, "rgba(0,230,118,0.8)", "TP");
+    if (slP !== null) dashed(slP, "rgba(255,61,113,0.8)", "SL");
+    if (tpP !== null) dashed(tpP, "rgba(0,230,118,0.8)", "TP");
 
-    const maxVol = Math.max(...ohlcv.map(c => c.v || 50));
+    const maxVol = Math.max(1, ...ohlcv.map(c => c.v ?? 0));
     const bW = Math.max(1, cw / ohlcv.length - 1);
     ohlcv.forEach((c, i) => {
       const x = pad.left + (i / ohlcv.length) * cw + bW * 0.1;
       ctx.fillStyle = c.c >= c.o ? "rgba(0,230,118,0.15)" : "rgba(255,61,113,0.15)";
-      ctx.fillRect(x, pad.top + ch - (c.v || 50) / maxVol * ch * 0.15, bW, (c.v || 50) / maxVol * ch * 0.15);
+      ctx.fillRect(x, pad.top + ch - (c.v ?? 0) / maxVol * ch * 0.15, bW, (c.v ?? 0) / maxVol * ch * 0.15);
     });
 
     const drawLine = (data, col) => {
@@ -775,6 +796,46 @@ function TradingChart({ signal }) {
       const ht = Math.max(1, yS(Math.min(c.o, c.c)) - top);
       ctx.fillRect(x, top, bW, ht);
     });
+
+    // Time axis (observed candles only; model/fallback candles carry no timestamps).
+    if (ohlcv.every(c => Number.isFinite(c.t))) {
+      const candleX = i => pad.left + (i / ohlcv.length) * cw + bW * 0.6;
+      const dayOf = c => new Date(c.t * 1000).toDateString();
+      const fmtTime = c => new Date(c.t * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+      const fmtDate = c => new Date(c.t * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+      ctx.font = "8px monospace";
+      ctx.textAlign = "center";
+      // Day boundaries (overnight gaps) as faint separators.
+      for (let i = 1; i < ohlcv.length; i++) {
+        if (dayOf(ohlcv[i]) === dayOf(ohlcv[i - 1])) continue;
+        const x = candleX(i) - bW * 0.6;
+        ctx.strokeStyle = "rgba(154,171,188,0.25)";
+        ctx.setLineDash([2, 3]);
+        ctx.beginPath();
+        ctx.moveTo(x, pad.top);
+        ctx.lineTo(x, pad.top + ch);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      const step = Math.max(1, Math.ceil(ohlcv.length / Math.max(2, Math.floor(cw / 75))));
+      let lastDay = null, lastRight = -Infinity;
+      for (let i = 0; i < ohlcv.length; i += step) {
+        const c = ohlcv[i];
+        const label = dayOf(c) !== lastDay ? `${fmtDate(c)} ${fmtTime(c)}` : fmtTime(c);
+        const x = Math.min(Math.max(candleX(i), pad.left + ctx.measureText(label).width / 2), W - pad.right - ctx.measureText(label).width / 2);
+        if (x - ctx.measureText(label).width / 2 < lastRight + 6) continue;
+        ctx.strokeStyle = "#4a6070";
+        ctx.lineWidth = 0.5;
+        ctx.beginPath();
+        ctx.moveTo(candleX(i), pad.top + ch);
+        ctx.lineTo(candleX(i), pad.top + ch + 3);
+        ctx.stroke();
+        ctx.fillStyle = "#4a6070";
+        ctx.fillText(label, x, H - 4);
+        lastDay = dayOf(c);
+        lastRight = x + ctx.measureText(label).width / 2;
+      }
+    }
 
     ctx.strokeStyle = "rgba(0,229,255,0.9)";
     ctx.lineWidth = 1;
@@ -849,7 +910,7 @@ function TradingChart({ signal }) {
   return (
     <div style={{ background: "#080c12", border: `1px solid ${C.border}`, borderRadius: 4, overflow: "hidden", marginTop: 10 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "6px 10px", borderBottom: `1px solid ${C.border}`, background: "rgba(0,0,0,0.3)" }}>
-        <span style={{ fontSize: 9, color: C.muted }}>📈 {signal.asset} · 20D</span>
+        <span style={{ fontSize: 9, color: C.muted }}>📈 {signal.asset} · {signal.chartInterval || "20D"}{signal.ohlcv?.length && signal.ohlcv.every(c => Number.isFinite(c.t)) ? ` · times ${new Intl.DateTimeFormat(undefined, { timeZoneName: "short" }).formatToParts(new Date()).find(p => p.type === "timeZoneName")?.value || "local"}` : ""}</span>
         <div style={{ display: "flex", gap: 10, fontSize: 8 }}>
           {[["#00e5ff", "SMA20"], ["#ffd600", "SMA50"], ["#c084fc", "RSI"]].map(([col, lbl]) => (
             <span key={lbl}>
@@ -859,12 +920,12 @@ function TradingChart({ signal }) {
           ))}
         </div>
       </div>
-      <canvas ref={priceRef} style={{ display: "block", width: "100%", height: 160 }} />
-      <canvas ref={rsiRef} style={{ display: "block", width: "100%", height: 50, borderTop: `1px solid ${C.border}` }} />
+      <canvas ref={priceRef} role="img" aria-label={`${signal.asset} candlestick chart with SMA20 and SMA50`} style={{ display: "block", width: "100%", height: 160 }} />
+      <canvas ref={rsiRef} role="img" aria-label={`${signal.asset} RSI chart`} style={{ display: "block", width: "100%", height: 50, borderTop: `1px solid ${C.border}` }} />
       <div style={{ display: "flex", gap: 10, padding: "5px 10px", borderTop: `1px solid ${C.border}`, fontSize: 9, flexWrap: "wrap", background: "rgba(0,0,0,0.2)" }}>
         <span style={{ color: C.muted }}>PATTERN: <span style={{ color: C.accent }}>{signal.patterns || "—"}</span></span>
         <span style={{ color: C.muted }}>TREND: <span style={{ color: signal.trend === "UPTREND" ? C.buy : signal.trend === "DOWNTREND" ? C.sell : C.hold }}>{signal.trend === "UPTREND" ? "↑" : signal.trend === "DOWNTREND" ? "↓" : "→"} {signal.trend || "—"}</span></span>
-        <span style={{ color: C.muted }}>RSI: <span style={{ color: (signal.rsi || 50) > 70 ? C.sell : (signal.rsi || 50) < 30 ? C.buy : C.text }}>{(signal.rsi || 50).toFixed(0)}{(signal.rsi || 50) > 70 ? " ⚠" : (signal.rsi || 50) < 30 ? " ⚡" : ""}</span></span>
+        <span style={{ color: C.muted }}>RSI: <span style={{ color: (signal.rsi ?? 50) > 70 ? C.sell : (signal.rsi ?? 50) < 30 ? C.buy : C.text }}>{signal.rsi == null ? "—" : signal.rsi.toFixed(0)}{(signal.rsi ?? 50) > 70 ? " ⚠" : (signal.rsi ?? 50) < 30 ? " ⚡" : ""}</span></span>
       </div>
     </div>
   );
@@ -876,7 +937,7 @@ function EntryDiagram({ signal }) {
   const action = signal.action;
   if (action === "HOLD") return null;
 
-  const cp = signal.currentPrice || 100;
+  const cp = signal.entryPrice || signal.currentPrice || 100;
   const slPct = signal.stopLossPct || 2;
   const tpPct = signal.takeProfitPct || slPct * 2;
   const isBuy = action === "BUY";
@@ -1369,14 +1430,15 @@ function InstitutionalPanel({ flow }) {
 
 // ── SIGNAL CARD ───────────────────────────────────────────────────────────────
 function SignalCard({ signal, leverage, budget, riskPct }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(signal.provider === "local");
   const ac = actionColor(signal.action);
-  const slPct = signal.stopLossPct || 2;
-  const tpPct = signal.takeProfitPct || slPct * 2;
-  const pos = calcPositionSize(budget, riskPct, slPct, signal.suggestedLeverage || leverage);
-  const rr = (tpPct / slPct).toFixed(1);
-  const rrC = rr >= 2 ? C.buy : rr >= 1.5 ? C.hold : C.sell;
-  const bullish = Math.min(100, Math.max(0, signal.bullish || 50));
+  const slPct = signal.provider === "local" ? signal.stopLossPct : signal.stopLossPct || 2;
+  const tpPct = signal.provider === "local" ? signal.takeProfitPct : signal.takeProfitPct || slPct * 2;
+  const hasRisk = Number.isFinite(slPct) && slPct > 0 && Number.isFinite(tpPct) && tpPct > 0;
+  const pos = hasRisk ? calcPositionSize(budget, riskPct, slPct, signal.suggestedLeverage || leverage) : null;
+  const rr = hasRisk ? (tpPct / slPct).toFixed(1) : null;
+  const rrC = rr === null ? C.muted : rr >= 2 ? C.buy : rr >= 1.5 ? C.hold : C.sell;
+  const bullish = signal.provider === "local" ? signal.bullish : Math.min(100, Math.max(0, signal.bullish ?? 50));
   const ss = signal.sentimentSummary;
   const nfColor = nf => nf === "POSITIVE" ? C.buy : nf === "NEGATIVE" ? C.sell : nf === "MIXED" ? C.hold : C.muted;
 
@@ -1387,9 +1449,10 @@ function SignalCard({ signal, leverage, budget, riskPct }) {
           <div>
             <div className="mono" style={{ fontWeight: 700, fontSize: 22, color: C.text, letterSpacing: "0.02em" }}>{signal.asset}</div>
             <div style={{ fontSize: 12, color: C.muted, marginTop: 2 }}>{signal.assetFull}</div>
+            {signal.provider === "local" && <div style={{ fontSize: 11, color: C.muted, marginTop: 4 }}>Local worker · {signal.quoteSource || "Quote unavailable"} · {signal.quoteAsOf ? new Date(signal.quoteAsOf).toLocaleString() : "No quote"}</div>}
             {signal.currentPrice > 0 && (
               <div className="mono" style={{ fontSize: 14, color: C.accent, marginTop: 6, fontWeight: 600 }}>
-                ${signal.currentPrice.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                {signal.currency && signal.currency !== "USD" ? `${signal.currency} ` : "$"}{signal.currentPrice.toLocaleString(undefined, { maximumFractionDigits: 2 })}
               </div>
             )}
             {signal.priceMismatchPct && (
@@ -1401,18 +1464,18 @@ function SignalCard({ signal, leverage, budget, riskPct }) {
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <div style={{ textAlign: "right" }}>
               <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: "0.1em" }}>R:R</div>
-              <div className="mono" style={{ color: rrC, fontWeight: 700, fontSize: 15 }}>1:{rr}</div>
+              <div className="mono" style={{ color: rrC, fontWeight: 700, fontSize: 15 }}>{rr ? `1:${rr}` : "—"}</div>
             </div>
             <div style={{ fontWeight: 700, fontSize: 13, letterSpacing: "0.14em", padding: "7px 14px", borderRadius: 8, border: `1px solid ${ac}`, background: `${ac}22`, color: ac }}>{signal.action}</div>
           </div>
         </div>
 
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 10, marginBottom: 14 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(110px,1fr))", gap: 10, marginBottom: 14 }}>
           {[
-            { label: "Confidence", val: `${signal.confidence}%`, color: ac, help: METRIC_HELP.confidence },
-            { label: "Leverage", val: `${signal.suggestedLeverage || leverage}×`, color: C.gold },
-            { label: "Stop Loss", val: `−${slPct}%`, color: C.sell, note: signal.slWasCapped ? "Tightened" : null },
-            { label: "Take Profit", val: `+${tpPct}%`, color: C.buy },
+            { label: "Confidence", val: `${signal.confidence}%`, color: ac, help: signal.provider === "local" ? { title: "Confidence", body: ["This is the local model's conviction score for the supplied market snapshot, not a calibrated win probability.", "APEX validates stop/target direction, stop caps and reward/risk before displaying an actionable setup. No Claude or institutional-flow adjustments are applied."] } : METRIC_HELP.confidence },
+            { label: "Leverage", val: hasRisk ? `${signal.suggestedLeverage || leverage}×` : "—", color: C.gold },
+            { label: "Stop Loss", val: hasRisk ? `−${slPct}%` : "—", color: C.sell, note: signal.slWasCapped ? "Tightened" : null },
+            { label: "Take Profit", val: hasRisk ? `+${tpPct}%` : "—", color: C.buy },
           ].map(({ label, val, color, note, help }) => (
             <div key={label} style={{ background: C.surface, borderRadius: 8, padding: "10px 12px" }}>
               <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 5, fontWeight: 600, display: "flex", alignItems: "center", gap: 6 }}>{label}{help && <InfoPopup help={help} />}</div>
@@ -1440,16 +1503,17 @@ function SignalCard({ signal, leverage, budget, riskPct }) {
           </div>
         )}
 
-        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 10, marginBottom: 10 }}>
+        {bullish !== null && <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 10, marginBottom: 10 }}>
           <span style={{ color: C.muted, minWidth: 52 }}>🐂 {bullish}%</span>
           <div style={{ flex: 1, height: 5, background: C.border, borderRadius: 3, overflow: "hidden", display: "flex" }}>
             <div style={{ width: `${bullish}%`, background: C.buy }} />
             <div style={{ width: `${100 - bullish}%`, background: C.sell }} />
           </div>
           <span style={{ color: C.muted, minWidth: 52, textAlign: "right" }}>🐻 {100 - bullish}%</span>
-        </div>
+        </div>}
 
         {(() => {
+          if (!hasRisk) return <div style={{ color: C.muted, fontSize: 12 }}>HOLD · No actionable entry, stop or target. Position sizing is unavailable.</div>;
           const range = slPct + tpPct;
           const slW = (slPct / range) * 40;
           const tpW = (tpPct / range) * 60;
@@ -1480,7 +1544,7 @@ function SignalCard({ signal, leverage, budget, riskPct }) {
 
           <div>
             <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: "0.14em", fontWeight: 600, marginBottom: 10 }}>Position Sizing</div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+            {hasRisk && <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
               {[
                 { label: "Position Size", val: fmt(pos.positionSize), sub: "Total exposure", color: C.accent },
                 { label: "Margin Required", val: fmt(pos.margin), sub: "Capital to commit", color: C.text },
@@ -1493,7 +1557,7 @@ function SignalCard({ signal, leverage, budget, riskPct }) {
                   <div style={{ fontSize: 11, color: C.muted, marginTop: 4 }}>{sub}</div>
                 </div>
               ))}
-            </div>
+            </div>}
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 10 }}>
               <div style={{ background: C.surface, border: `1px solid ${C.borderSoft}`, borderRadius: 8, padding: "10px 12px" }}>
                 <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 5, fontWeight: 600 }}>Stop Loss Level</div>
@@ -1507,6 +1571,7 @@ function SignalCard({ signal, leverage, budget, riskPct }) {
           </div>
 
           <InstitutionalPanel flow={signal.institutionalFlow} />
+          {signal.provider === "local" && <div style={{ fontSize: 12, color: C.muted }}>Institutional flow, dark-pool and options data: unavailable.</div>}
 
           {ss && (
             <div style={{ border: `1px solid ${C.border}`, borderRadius: 4, overflow: "hidden" }}>
@@ -1556,7 +1621,7 @@ function SignalCard({ signal, leverage, budget, riskPct }) {
             <div style={{ fontSize: 11, color: C.muted, lineHeight: 1.7 }}>{signal.reasoning}</div>
           </div>
 
-          <div style={{ background: "rgba(0,229,255,0.04)", border: `1px solid rgba(0,229,255,0.15)`, borderRadius: 3, padding: "10px 12px" }}>
+          {hasRisk && signal.action !== "HOLD" && <div style={{ background: "rgba(0,229,255,0.04)", border: `1px solid rgba(0,229,255,0.15)`, borderRadius: 3, padding: "10px 12px" }}>
             <div style={{ fontSize: 9, color: C.accent, textTransform: "uppercase", marginBottom: 6 }}>Execution Checklist</div>
             {[
               "① Open your broker",
@@ -1569,7 +1634,7 @@ function SignalCard({ signal, leverage, budget, riskPct }) {
             ].map((s, i) => (
               <div key={i} style={{ fontSize: 10, color: i === 2 ? C.buy : i === 6 ? C.accent : C.muted, marginBottom: 3 }}>{s}</div>
             ))}
-          </div>
+          </div>}
         </div>
       )}
     </div>
@@ -1769,70 +1834,6 @@ function ErrorBanner({ error, onDismiss }) {
   );
 }
 
-// ── MANAGE KEY MODAL ──────────────────────────────────────────────────────────
-function ManageKeyModal({ onClose, onUpdate }) {
-  const [keyInput, setKeyInput] = useState("");
-  const [validating, setValidating] = useState(false);
-  const [err, setErr] = useState(null);
-  const [saved, setSaved] = useState(false);
-
-  const handleSave = async () => {
-    const trimmed = keyInput.trim();
-    if (!trimmed) { setErr("Please enter a key."); return; }
-    if (!trimmed.startsWith("sk-ant-")) { setErr("Doesn't look like an Anthropic key (should start with sk-ant-)."); return; }
-    setErr(null); setValidating(true);
-    try {
-      const res = await fetch("https://api.anthropic.com/v1/messages", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-api-key": trimmed,
-          "anthropic-version": "2023-06-01",
-          "anthropic-dangerous-direct-browser-access": "true",
-        },
-        body: JSON.stringify({
-          model: "claude-haiku-4-5-20251001",
-          max_tokens: 8,
-          messages: [{ role: "user", content: "ping" }],
-        }),
-      });
-      if (res.status === 401 || res.status === 403) { setErr("Invalid key — Anthropic rejected it."); setValidating(false); return; }
-    } catch { /* accept anyway */ }
-    localStorage.setItem("apex_anthropic_key", trimmed);
-    onUpdate(trimmed);
-    setSaved(true);
-    setValidating(false);
-    setTimeout(onClose, 1000);
-  };
-
-  return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.72)", backdropFilter: "blur(4px)", zIndex: 200, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}
-      onClick={e => e.target === e.currentTarget && onClose()}>
-      <div style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 12, padding: 28, width: "100%", maxWidth: 420 }}>
-        <div style={{ fontSize: 18, color: C.text, fontWeight: 700, marginBottom: 8 }}>Update Anthropic API Key</div>
-        <div style={{ fontSize: 13, color: C.textDim, marginBottom: 18, lineHeight: 1.6 }}>The key is stored only in this browser.</div>
-        <input
-          type="password"
-          value={keyInput}
-          onChange={e => { setKeyInput(e.target.value); setErr(null); }}
-          placeholder="sk-ant-api03-…"
-          autoFocus
-          style={{ borderColor: err ? C.sell : C.border, marginBottom: 10 }}
-          onKeyDown={e => e.key === "Enter" && !validating && handleSave()}
-        />
-        {err && <p style={{ fontSize: 13, color: C.sell, marginBottom: 12, lineHeight: 1.55 }}>⚠ {err}</p>}
-        {saved && <p style={{ fontSize: 13, color: C.buy, marginBottom: 12 }}>✓ Key updated</p>}
-        <div style={{ display: "flex", gap: 10, marginTop: 6 }}>
-          <button onClick={handleSave} disabled={validating} style={{ flex: 1, padding: "12px 16px", background: validating ? C.surface : C.accent, color: validating ? C.muted : "#001318", border: "none", borderRadius: 8, fontWeight: 700, fontSize: 14, letterSpacing: "0.02em", cursor: validating ? "not-allowed" : "pointer" }}>
-            {validating ? "Validating…" : "Save"}
-          </button>
-          <button onClick={onClose} style={{ padding: "12px 18px", background: "transparent", color: C.textDim, border: `1px solid ${C.border}`, borderRadius: 8, cursor: "pointer", fontSize: 14, fontWeight: 500 }}>Cancel</button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 // ── CATEGORY ROW (watchlist editor) ───────────────────────────────────────────
 function CategoryRow({ category, selectedTickers, onToggleTicker, onRemoveTicker, onAddTicker, onRename, onDelete }) {
   const [input, setInput] = useState("");
@@ -1911,51 +1912,135 @@ function CategoryRow({ category, selectedTickers, onToggleTicker, onRemoveTicker
 }
 
 // ── ROOT AUTH WRAPPER ─────────────────────────────────────────────────────────
+function MarketSnapshotPanel({ snapshot }) {
+  return <section aria-label="Market data snapshot" style={{ marginBottom: 18 }}>
+    <div style={{ fontSize: 12, color: C.muted, marginBottom: 10 }}>Market snapshot · fetched {new Date(snapshot.fetchedAt).toLocaleString()}</div>
+    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
+      {(snapshot.sources || []).map(source => <span key={source.source} style={{ padding: "5px 9px", border: `1px solid ${C.border}`, borderRadius: 6, fontSize: 12, color: source.available ? C.buy : C.hold }}>{source.available ? "✓" : "!"} {source.source} · {source.scope}</span>)}
+    </div>
+    {(snapshot.marketNews || []).map(feed => <article key={feed.source} style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 10, padding: 16, marginBottom: 12 }}>
+      <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>{feed.source} · Market-wide news</div>
+      {feed.error && <div style={{ fontSize: 12, color: C.hold }}>{feed.error}</div>}
+      {feed.headlines.map(headline => <div key={headline.url} style={{ fontSize: 12, lineHeight: 1.7, marginBottom: 8 }}><a href={headline.url} target="_blank" rel="noreferrer">{headline.title}</a><div style={{ color: C.muted }}>{headline.publishedAt ? new Date(headline.publishedAt).toLocaleString() : "Publication date unavailable"}</div></div>)}
+    </article>)}
+    {snapshot.assets.map(quote => <article key={quote.asset} style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 10, padding: 16, marginBottom: 12 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 12, marginBottom: 8 }}>
+        <strong>{quote.asset}{quote.symbol && quote.asset !== quote.symbol ? ` (${quote.symbol})` : ""}</strong>
+        {quote.price != null && <span className="mono" style={{ color: C.accent }}>{quote.price.toLocaleString(undefined, { maximumFractionDigits: 4 })} {quote.currency}</span>}
+      </div>
+      {quote.error ? <div style={{ color: C.hold, fontSize: 13 }}>Data unavailable: {quote.error}. The worker receives this gap.</div> : <>
+        <div style={{ fontSize: 12, color: C.textDim, lineHeight: 1.7 }}>As of {new Date(quote.asOf).toLocaleString()} · {quote.priceType} · {quote.exchange}</div>
+        <div style={{ fontSize: 11, color: C.muted, marginBottom: 12 }}>{quote.delayNotice}</div>
+        {quote.recentCandles?.length > 1 && <MarketCandles candles={quote.recentCandles} asset={quote.asset} />}
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 14, fontSize: 12, color: C.textDim, marginBottom: 12 }}>
+          <span>5m RSI (simple 14): {quote.intradayIndicators?.rsi14Simple ?? "N/A"}</span>
+          <span>Daily SMA20: {quote.dailyIndicators?.sma20 ?? "N/A"}</span>
+          <span>Daily SMA50: {quote.dailyIndicators?.sma50 ?? "N/A"}</span>
+        </div>
+        {(quote.headlines || []).map(headline => <div key={headline.url} style={{ fontSize: 12, lineHeight: 1.6, marginBottom: 6 }}>
+          <a href={headline.url} target="_blank" rel="noreferrer">{headline.title}</a>
+          {headline.publishedAt && <span style={{ color: C.muted }}> · {new Date(headline.publishedAt).toLocaleString()}</span>}
+        </div>)}
+        {!quote.headlines?.length && <div style={{ color: C.muted, fontSize: 12, marginBottom: 8 }}>No news headlines available.</div>}
+        {(quote.warnings || []).map(warning => <div key={warning} style={{ color: C.hold, fontSize: 12 }}>{warning}</div>)}
+        <a href={quote.sourceUrl} target="_blank" rel="noreferrer" style={{ fontSize: 11 }}>Source: {quote.source}</a>
+      </>}
+    </article>)}
+  </section>;
+}
+
+function MarketCandles({ candles, asset }) {
+  const low = Math.min(...candles.map(candle => candle.l));
+  const high = Math.max(...candles.map(candle => candle.h));
+  const y = price => 70 - (price - low) / (high - low || 1) * 60;
+  return <div style={{ marginBottom: 12 }}>
+    <svg role="img" aria-label={`${asset} last ${candles.length} observed five-minute candles`} viewBox="0 0 400 80" style={{ display: "block", width: "100%", height: 100, background: C.surface, borderRadius: 6 }}>
+      {candles.map((candle, index) => {
+        const x = 20 + index * 360 / Math.max(1, candles.length - 1);
+        const color = candle.c >= candle.o ? C.buy : C.sell;
+        return <g key={candle.t}>
+          <title>{`${new Date(candle.t * 1000).toLocaleString()}: O ${candle.o}, H ${candle.h}, L ${candle.l}, C ${candle.c}`}</title>
+          <line x1={x} x2={x} y1={y(candle.h)} y2={y(candle.l)} stroke={color} />
+          <rect x={x - 7} y={Math.min(y(candle.o), y(candle.c))} width={14} height={Math.max(1, Math.abs(y(candle.o) - y(candle.c)))} fill={color} />
+        </g>;
+      })}
+    </svg>
+    <div style={{ color: C.muted, fontSize: 10, marginTop: 4 }}>Last {candles.length} observed 5-minute candles · {new Date(candles[0].t * 1000).toLocaleString()} – {new Date(candles.at(-1).t * 1000).toLocaleString()}</div>
+  </div>;
+}
+
 export default function App() {
   const [user, setUser] = useState(null);
-  const [apiKey, setApiKey] = useState(null);
+  const [connection, setConnection] = useState(null);
+  const [workerConnection, setWorkerConnection] = useState(null);
+  const [choosingProvider, setChoosingProvider] = useState(false);
   const [ready, setReady] = useState(false);
+  const workerRef = useRef(null);
 
   useEffect(() => {
-    // Clean up legacy keys from previous providers if present.
-    if (localStorage.getItem("apex_api_key")) localStorage.removeItem("apex_api_key");
-    if (localStorage.getItem("apex_gemini_key")) localStorage.removeItem("apex_gemini_key");
-    const storedUser = localStorage.getItem("apex_user");
-    const storedKey = localStorage.getItem("apex_anthropic_key");
-    if (storedUser) {
-      try { setUser(JSON.parse(storedUser)); } catch { localStorage.removeItem("apex_user"); }
-    }
-    if (storedKey) setApiKey(storedKey);
+    localStorage.removeItem("apex_api_key");
+    localStorage.removeItem("apex_gemini_key");
+    const storedUser = loadJSON("apex_user", null);
+    // Worker identities require a fresh in-memory worker session after reload.
+    if (storedUser?.authProvider !== "worker") setUser(storedUser);
     setReady(true);
   }, []);
 
-  const handleSignIn = useCallback((userData) => {
-    const userObj = { email: userData.email, name: userData.name, picture: userData.picture };
-    localStorage.setItem("apex_user", JSON.stringify(userObj));
+  const handleSignIn = useCallback(userData => {
+    const userObj = { ...userData, authProvider: userData.authProvider || "google" };
+    saveJSON("apex_user", userObj);
     setUser(userObj);
+    setConnection(null);
   }, []);
 
-  const handleSetApiKey = useCallback((key) => {
+  const rememberWorker = useCallback(session => {
+    if (workerRef.current && workerRef.current.token !== session.token) void signOutWorker(workerRef.current);
+    workerRef.current = session;
+    setWorkerConnection(session);
+  }, []);
+
+  const handleWorkerSignIn = useCallback(session => {
+    rememberWorker(session);
+    handleSignIn(session.user);
+  }, [rememberWorker, handleSignIn]);
+
+  const handleSetApiKey = useCallback(key => {
     localStorage.setItem("apex_anthropic_key", key);
-    setApiKey(key);
+    saveJSON("apex_ai_provider", "claude");
+    setConnection({ provider: "claude", apiKey: key });
+    setChoosingProvider(false);
   }, []);
 
-  const handleLogout = useCallback(async () => {
-    try { await signOutFirebase(); } catch { /* ignore */ }
+  const handleConnectWorker = useCallback(session => {
+    rememberWorker(session);
+    saveJSON("apex_ai_provider", "local");
+    setConnection(session);
+    setChoosingProvider(false);
+  }, [rememberWorker]);
+
+  const handleLogout = useCallback(() => {
+    const previousWorker = workerRef.current;
+    workerRef.current = null;
+    setWorkerConnection(null); setConnection(null); setUser(null); setChoosingProvider(false);
     localStorage.removeItem("apex_user");
     localStorage.removeItem("apex_anthropic_key");
-    setUser(null);
-    setApiKey(null);
-  }, []);
+    if (previousWorker) void signOutWorker(previousWorker);
+    if (user?.authProvider !== "worker") void signOutFirebase().catch(() => {});
+  }, [user?.authProvider]);
 
-  if (!ready) return null; // Avoid flash before localStorage is read
-  if (!user) return <LoginScreen onSignIn={handleSignIn} />;
-  if (!apiKey) return <ApiKeyPrompt user={user} onSetKey={handleSetApiKey} onLogout={handleLogout} />;
-  return <ApexEagleApp user={user} apiKey={apiKey} onLogout={handleLogout} onUpdateKey={handleSetApiKey} />;
+  if (!ready) return null;
+  if (!user) return <LoginScreen onSignIn={handleSignIn} onWorkerSignIn={handleWorkerSignIn} />;
+  if (!connection || choosingProvider) return <ApiKeyPrompt user={user} onSetKey={handleSetApiKey} onConnectWorker={handleConnectWorker} onLogout={handleLogout} workerConnection={workerConnection} initialProvider={connection?.provider || loadJSON("apex_ai_provider", "local")} onCancel={connection ? () => setChoosingProvider(false) : null} />;
+  return <ApexEagleApp user={user} connection={connection} apiKey={connection.apiKey} onLogout={handleLogout} onChangeProvider={() => setChoosingProvider(true)} />;
 }
 
 // ── MAIN APP ──────────────────────────────────────────────────────────────────
-function ApexEagleApp({ user, apiKey, onLogout, onUpdateKey }) {
+function ApexEagleApp({ user, apiKey, connection, onLogout, onChangeProvider }) {
+  const isLocal = connection.provider === "local";
+  const [localAdvisory, setLocalAdvisory] = useState(null);
+  const [marketSnapshot, setMarketSnapshot] = useState(null);
+  const [marketNotes, setMarketNotes] = useState("");
+  const localRequest = useRef(null);
   const [categories, setCategories] = useState(() => loadJSON("apex_categories", DEFAULT_CATEGORIES));
   const [selectedTickers, setSelectedTickers] = useState(() => new Set(loadJSON("apex_selected_tickers", DEFAULT_SELECTED)));
   const [leverage, setLeverage] = useState(2);
@@ -1970,7 +2055,58 @@ function ApexEagleApp({ user, apiKey, onLogout, onUpdateKey }) {
   const [error, setError] = useState(null);
   const [tab, setTab] = useState("signals");
   const [outcomeStatus, setOutcomeStatus] = useState(null);
-  const [showKeyModal, setShowKeyModal] = useState(false);
+  const workerAccount = connection.user?.email || user.email;
+  let recoveryStorage;
+  try { recoveryStorage = globalThis.sessionStorage; } catch { /* Storage may be disabled. */ }
+
+  function applyLocalResult(result, snapshot) {
+    if (snapshot) setMarketSnapshot(snapshot);
+    if (!result.analysis) { setLocalAdvisory(result); return; } // Earlier text jobs have no signal fields.
+    try {
+      const localSignals = buildLocalSignals(result.analysis, snapshot, { leverage, slCaps: SL_CAPS });
+      setLocalAdvisory(result);
+      setSignals(localSignals);
+      const active = localSignals.filter(signal => signal.action !== "HOLD");
+      setRiskSummary({ totalMargin: active.reduce((sum, signal) => sum + calcPositionSize(budget, riskPct, signal.stopLossPct, signal.suggestedLeverage).margin, 0), totalRisk: active.length * budget * riskPct / 100, activeCount: active.length, total: localSignals.length });
+      const score = result.analysis.overallSentiment;
+      setSentiment(typeof score === "number" && score >= 0 && score <= 100 ? { score, label: typeof result.analysis.overallLabel === "string" ? result.analysis.overallLabel : "Model estimate" } : null);
+      const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      setSignalLog(log => [...localSignals.map(signal => ({ ...signal, time, jobId: result.jobId })), ...log.filter(signal => signal.jobId !== result.jobId)].slice(0, 40));
+    } catch (error) { error.jobTerminal = true; error.message += ` Job: ${result.jobId}.`; throw error; }
+  }
+
+  useEffect(() => {
+    if (!isLocal) return;
+    const controller = new AbortController();
+    localRequest.current = controller;
+    setLoading(true); setLoaderStep("Checking previous local analysis…");
+    (async () => {
+      try {
+        const pending = readPendingWorkerJob(recoveryStorage, workerAccount);
+        const result = pending
+          ? await resumeWorkerAdvisory(connection, pending.jobId, pending.assets, { signal: controller.signal, onStatus: setLoaderStep })
+          : await findRecentWorkerAdvisory(connection, { signal: controller.signal });
+        if (!controller.signal.aborted && result) {
+          applyLocalResult(result, readWorkerSnapshot(recoveryStorage, workerAccount, result.jobId));
+          clearPendingWorkerJob(recoveryStorage, workerAccount);
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          if (err.jobTerminal || err.status === 404) clearPendingWorkerJob(recoveryStorage, workerAccount);
+          setError({ message: err.message });
+        }
+      } finally {
+        if (localRequest.current === controller) { setLoading(false); setLoaderStep(""); }
+      }
+    })();
+    return () => {
+      // Fast Refresh also runs effect cleanup. The next setup resumes the saved
+      // job; do not leave a cancelled polling promise owning the loading state.
+      controller.abort();
+      localRequest.current?.abort();
+      localRequest.current = null;
+    };
+  }, [isLocal, connection.token, workerAccount, recoveryStorage]);
 
   useEffect(() => { saveJSON("apex_categories", categories); }, [categories]);
   useEffect(() => { saveJSON("apex_selected_tickers", [...selectedTickers]); }, [selectedTickers]);
@@ -2086,6 +2222,47 @@ Return JSON exactly:
   }), []);
 
   const runAnalysis = async () => {
+    if (connection?.provider === "local") {
+      if (!selectedAssets.length || loading) return;
+      const controller = new AbortController(); localRequest.current = controller;
+      setLoading(true); setError(null); setSignals([]); setOutcomeStatus(null); setSentiment(null); setRiskSummary(null); setLocalAdvisory(null); setMarketSnapshot(null); setTab("signals");
+      try {
+        const pending = readPendingWorkerJob(recoveryStorage, workerAccount);
+        if (pending) {
+          setLoaderStep("Checking existing local job…");
+          const result = await resumeWorkerAdvisory(connection, pending.jobId, pending.assets, { signal: controller.signal, onStatus: setLoaderStep });
+          if (!controller.signal.aborted) {
+            applyLocalResult(result, readWorkerSnapshot(recoveryStorage, workerAccount, result.jobId));
+            clearPendingWorkerJob(recoveryStorage, workerAccount);
+          }
+          return;
+        }
+        setLoaderStep("Fetching market prices, candles and news…");
+        const snapshot = await fetchMarketSnapshot(selectedAssets, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        setMarketSnapshot(snapshot);
+        const result = await runWorkerAdvisory(connection, { assets: selectedAssets, budget, riskPct, leverage, notes: marketNotes, marketSnapshot: snapshot, marketContext: marketContext(snapshot, { slCaps: SL_CAPS }) }, {
+          signal: controller.signal, onStatus: setLoaderStep,
+          onJobCreated: jobId => {
+            savePendingWorkerJob(recoveryStorage, workerAccount, { jobId, assets: selectedAssets });
+            saveWorkerSnapshot(recoveryStorage, workerAccount, jobId, snapshot);
+          },
+        });
+        if (!controller.signal.aborted) {
+          applyLocalResult(result, snapshot);
+          clearPendingWorkerJob(recoveryStorage, workerAccount);
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          if (err.marketSnapshot) setMarketSnapshot(err.marketSnapshot);
+          if (err.jobTerminal || err.status === 404) clearPendingWorkerJob(recoveryStorage, workerAccount);
+          setError({ message: err.message });
+        }
+      } finally {
+        if (localRequest.current === controller) { setLoading(false); setLoaderStep(""); }
+      }
+      return;
+    }
     if (!selectedAssets.length) { alert("Select at least one asset."); return; }
     setLoading(true); setError(null); setSignals([]); setOutcomeStatus(null); setTab("signals");
     try {
@@ -2277,7 +2454,6 @@ Return ONLY valid JSON, no markdown, with one key per asset:
   return (
     <div style={{ background: C.bg, color: C.text, height: "100vh", display: "flex", flexDirection: "column", fontSize: 14, overflow: "hidden" }}>
       <GlobalStyles />
-      {showKeyModal && <ManageKeyModal onClose={() => setShowKeyModal(false)} onUpdate={onUpdateKey} />}
 
       {loading && (
         <div style={{ position: "fixed", top: 0, left: 0, right: 0, zIndex: 9999, height: 44, background: "rgba(11,15,20,0.95)", borderBottom: `1px solid ${C.border}`, display: "flex", alignItems: "center", gap: 12, padding: "0 20px", backdropFilter: "blur(10px)" }}>
@@ -2295,7 +2471,7 @@ Return ONLY valid JSON, no markdown, with one key per asset:
           <div className="eagle-anim"><Eagle size={32} /></div>
           <div>
             <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 15, letterSpacing: "0.18em", color: C.text }}>APEX EAGLE</div>
-            <div style={{ fontSize: 11, color: C.muted, marginTop: 2 }}>{user.email}</div>
+            <div style={{ fontSize: 11, color: C.muted, marginTop: 2 }}>{isLocal ? "Local worker" : "Claude"} · {user.email}</div>
           </div>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
@@ -2314,12 +2490,30 @@ Return ONLY valid JSON, no markdown, with one key per asset:
         {tab === "signals" && (
           <div style={{ flex: 1, overflowY: "auto", padding: "20px 16px 110px", maxWidth: 720, margin: "0 auto", width: "100%" }}>
             <ErrorBanner error={error} onDismiss={() => setError(null)} />
+            {isLocal && <div style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 10, padding: 16, marginBottom: 14, fontSize: 13, color: C.textDim, lineHeight: 1.7 }}>Local analysis · Yahoo Finance prices and candles, CNBC and MarketWatch news. Check source times for delays. Charts use observed candles; signal scores are local model estimates.</div>}
+            {localAdvisory && <article aria-label="Local worker advisory" style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 10, padding: 20, marginBottom: 14 }}>
+              <div role="status" style={{ fontSize: 12, color: C.buy, marginBottom: 10, fontWeight: 600 }}>✓ Analysis complete</div>
+              <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 8 }}>{localAdvisory.assets.join(", ")} · Local analysis</div>
+              <div style={{ fontSize: 12, color: C.muted, marginBottom: 16, overflowWrap: "anywhere" }}>{localAdvisory.model} · Job {localAdvisory.jobId}</div>
+              {!localAdvisory.analysis && <>
+                <div style={{ color: C.hold, fontSize: 13, marginBottom: 12 }}>This earlier job returned text. Run Analyze again for structured signals and charts from three market sources.</div>
+                <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", color: C.textDim, lineHeight: 1.8 }}>{localAdvisory.answer.replace(/\*\*/g, "")}</div>
+              </>}
+              {localAdvisory.analysis && <>
+                <div style={{ color: C.textDim, fontSize: 13 }}>Structured signals · entry/stop/target and reward/risk checks applied. HOLD is shown when a setup is unavailable or fails these checks.</div>
+                <details style={{ marginTop: 12 }}>
+                  <summary style={{ color: C.accent, cursor: "pointer", padding: "6px 0", fontSize: 13 }}>Model response · raw output from {localAdvisory.model}, before APEX checks</summary>
+                  <pre style={{ margin: "8px 0 0", padding: 12, background: C.surface, border: `1px solid ${C.border}`, borderRadius: 6, maxHeight: 420, overflow: "auto", whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 11, lineHeight: 1.6, color: C.textDim }}>{formatModelAnswer(localAdvisory.answer)}</pre>
+                </details>
+              </>}
+            </article>}
+            {marketSnapshot && <details style={{ marginBottom: 18 }}><summary style={{ color: C.accent, cursor: "pointer", padding: "10px 0", fontSize: 13 }}>Market evidence · prices, indicators and source headlines</summary><MarketSnapshotPanel snapshot={marketSnapshot} /></details>}
             <OutcomePanel status={outcomeStatus} />
-            {!signals.length && !loading && !error && !outcomeStatus && (
+            {!signals.length && !localAdvisory && !loading && !error && !outcomeStatus && (
               <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", paddingTop: 72, gap: 20, textAlign: "center" }}>
                 <div className="eagle-anim" style={{ opacity: 0.45 }}><Eagle size={64} /></div>
                 <div style={{ fontFamily: FONT_DISPLAY, fontSize: 22, fontWeight: 700, color: C.text, letterSpacing: "0.04em" }}>Select assets &amp; analyze</div>
-                <div style={{ fontSize: 14, color: C.textDim, lineHeight: 1.7, maxWidth: 320 }}>Go to Settings, pick tickers and risk parameters, then run the analysis. A Claude Haiku grader verifies every result before showing it.</div>
+                <div style={{ fontSize: 14, color: C.textDim, lineHeight: 1.7, maxWidth: 320 }}>{isLocal ? "Pick up to 8 tickers in Settings, then analyze. APEX fetches the latest available market data before submitting it to your local worker." : "Go to Settings, pick tickers and risk parameters, then run the analysis. A Claude Haiku grader verifies every result before showing it."}</div>
                 <button onClick={() => setTab("settings")} style={{ padding: "12px 28px", background: C.accent, color: "#001318", border: "none", fontWeight: 700, fontSize: 14, letterSpacing: "0.06em", borderRadius: 10, cursor: "pointer" }}>⚙ Open Settings</button>
               </div>
             )}
@@ -2381,12 +2575,15 @@ Return ONLY valid JSON, no markdown, with one key per asset:
               <div style={{ fontSize: 13, color: C.muted, marginTop: 6 }}>Max loss per trade: <span className="mono" style={{ color: C.sell }}>−{fmt(budget * riskPct / 100)}</span></div>
             </div>
 
-            <button onClick={() => setShowKeyModal(true)} style={{ width: "100%", padding: "12px 16px", background: "transparent", border: `1px solid ${C.border}`, color: C.textDim, borderRadius: 8, fontSize: 13, fontWeight: 500, cursor: "pointer", marginBottom: 16 }}>
-              🔑 Update Anthropic API Key
+            {isLocal && <label style={{ display: "block", fontSize: 13, color: C.textDim, marginBottom: 20 }}>Market notes (optional, user supplied)
+              <textarea value={marketNotes} onChange={event => setMarketNotes(event.target.value)} maxLength={6000} rows={6} placeholder="Add any extra context or questions. Prices, candles and news are fetched automatically…" style={{ width: "100%", boxSizing: "border-box", background: C.surface, color: C.text, border: `1px solid ${C.border}`, borderRadius: 8, padding: 12, marginTop: 8, fontFamily: FONT_BODY, resize: "vertical" }} />
+            </label>}
+            <button disabled={loading} onClick={onChangeProvider} style={{ width: "100%", padding: "12px 16px", background: "transparent", border: `1px solid ${C.border}`, color: C.textDim, borderRadius: 8, fontSize: 13, fontWeight: 500, cursor: "pointer", marginBottom: 16 }}>
+              ⚙ AI Provider · {isLocal ? "Local worker" : "Claude"} · Change / reconnect
             </button>
 
             <div style={{ background: "rgba(125,146,220,0.08)", border: "1px solid rgba(125,146,220,0.22)", borderRadius: 8, padding: "12px 14px", marginBottom: 12, fontSize: 13, color: C.inst, lineHeight: 1.6 }}>
-              🎯 <strong style={{ fontWeight: 600 }}>Outcome loop</strong> — Claude Sonnet generates signals, Claude Haiku grader verifies (≥1 opportunity, conf ≥65%, tight SL, R:R ≥1.5). Up to 3 iterations.
+              {isLocal ? `APEX combines Yahoo Finance quotes/candles with CNBC and MarketWatch news, then sends the snapshot to ${LOCAL_WORKER_URL}. Three sources are required before analysis. Local signals use the same charts and cards, with deterministic setup validation.` : "Claude Sonnet generates signals; Claude Haiku grades them (≥1 opportunity, confidence ≥65%, tight SL, R:R ≥1.5). Up to 3 iterations."}
             </div>
             <div style={{ background: "rgba(240,193,75,0.07)", border: "1px solid rgba(240,193,75,0.22)", borderRadius: 8, padding: "12px 14px", marginBottom: 20, fontSize: 13, color: C.hold, lineHeight: 1.6 }}>
               ⚠ AI signals are informational only. Day trading carries substantial risk. Never invest more than you can afford to lose.
