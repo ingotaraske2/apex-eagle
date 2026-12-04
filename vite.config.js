@@ -40,7 +40,7 @@ export default defineConfig(({ mode }) => {
     "/__market_investinglive": {
       target: "https://investinglive.com",
       changeOrigin: true,
-      headers: { "User-Agent": "Mozilla/5.0" },
+      headers: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
       rewrite: () => "/feed/technicalanalysis/",
     },
   };
