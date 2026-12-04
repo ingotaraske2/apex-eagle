@@ -1,3 +1,5 @@
+import ThemeToggle from "./ThemeToggle.jsx";
+import { themeColors as C, canvasTheme } from "./theme.mjs";
 import { useState, useRef, useEffect, useCallback } from "react";
 import WorkerConnectionForm, { LOCAL_WORKER_URL } from "./WorkerConnectionForm.jsx";
 import { runWorkerAdvisory, resumeWorkerAdvisory, findRecentWorkerAdvisory, readPendingWorkerJob, savePendingWorkerJob, clearPendingWorkerJob, saveWorkerSnapshot, readWorkerSnapshot, signOutWorker } from "../shared/local-worker.mjs";
@@ -35,26 +37,6 @@ const SL_CAPS = {
   SMCI: 3.0, SOUN: 3.5, PLTR: 2.5, XOM: 1.5, CVX: 1.5,
   COP: 1.8, OXY: 2.0, SLB: 1.8, BP: 1.5, FANG: 2.0,
   Gold: 1.2, CrudeOil: 2.0, DEFAULT: 2.5,
-};
-// Design tokens — refined dark terminal palette.
-// Softer contrast across surfaces, single cyan accent, clearer text hierarchy.
-const C = {
-  bg: "#0b0f14",          // app background
-  surface: "#11161d",      // raised surface (cards, inputs)
-  panel: "#161c24",        // panel / elevated section
-  panelHi: "#1c232d",      // hover / focus surface
-  border: "#222b37",       // standard border
-  borderSoft: "#1a212b",   // very subtle divider
-  accent: "#00e5ff",       // primary accent (selection, CTAs)
-  accentDim: "rgba(0,229,255,0.12)",
-  buy: "#22d39a",          // green (was #00e676 — slightly softer)
-  sell: "#ff5c7c",         // red (was #ff3d71)
-  hold: "#f0c14b",         // amber (was #ffd600 — less neon)
-  gold: "#f0c14b",
-  text: "#dde6f0",         // primary text — higher contrast than before
-  textDim: "#9aabbc",      // secondary text
-  muted: "#6a7c8e",        // labels (was #4a6070 — too dim)
-  inst: "#7d92dc",
 };
 const FONT_BODY = "'Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif";
 const FONT_MONO = "'JetBrains Mono', 'SF Mono', Menlo, monospace";
@@ -448,6 +430,7 @@ function LoginScreen({ onSignIn, onWorkerSignIn }) {
   return (
     <div style={{ background: C.bg, color: C.text, minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "24px" }}>
       <GlobalStyles />
+      <ThemeToggle floating />
       <div style={{ textAlign: "center", width: "100%", maxWidth: "440px" }}>
         <div style={{ marginBottom: 28 }}>
           <Eagle size={56} />
@@ -552,6 +535,7 @@ function ApiKeyPrompt({ user, onSetKey, onConnectWorker, onLogout, onCancel, wor
   return (
     <div style={{ background: C.bg, color: C.text, minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: 24 }}>
       <GlobalStyles />
+      <ThemeToggle floating />
       <div style={{ width: "100%", maxWidth: 440 }}>
         <div style={{ textAlign: "center", marginBottom: 28 }}>
           {user.picture && <img src={user.picture} alt="" style={{ width: 56, height: 56, borderRadius: "50%", border: `2px solid ${C.border}`, marginBottom: 14 }} />}
@@ -590,7 +574,7 @@ function ApiKeyPrompt({ user, onSetKey, onConnectWorker, onLogout, onCancel, wor
             style={{
               width: "100%", padding: "12px 16px",
               background: validating ? C.surface : C.accent,
-              color: validating ? C.muted : "#001318",
+              color: validating ? C.muted : C.onAccent,
               border: "none", borderRadius: 8,
               fontWeight: 700, fontSize: 15, letterSpacing: "0.02em",
               cursor: validating ? "not-allowed" : "pointer",
@@ -692,6 +676,7 @@ function TradingChart({ signal }) {
   const rsiRef = useRef(null);
 
   const draw = useCallback(() => {
+    const C = canvasTheme();
     const ohlcv = signal.ohlcv;
     if (!ohlcv || ohlcv.length < 5) return;
     const closes = ohlcv.map(c => c.c);
@@ -724,18 +709,18 @@ function TradingChart({ signal }) {
     const xS = i => pad.left + (i / (ohlcv.length - 1)) * cw;
     const yS = p => pad.top + ch - ((p - minP) / pr) * ch;
 
-    ctx.fillStyle = "#080c12";
+    ctx.fillStyle = C.chart;
     ctx.fillRect(0, 0, W, H);
 
     for (let i = 0; i <= 3; i++) {
       const y = pad.top + (ch / 3) * i;
-      ctx.strokeStyle = "#1e2d3d44";
+      ctx.strokeStyle = C.border;
       ctx.lineWidth = 0.5;
       ctx.beginPath();
       ctx.moveTo(pad.left, y);
       ctx.lineTo(W - pad.right, y);
       ctx.stroke();
-      ctx.fillStyle = "#4a6070";
+      ctx.fillStyle = C.muted;
       ctx.font = "8px monospace";
       ctx.textAlign = "right";
       ctx.fillText((maxP - (pr / 3) * i).toFixed(maxP > 100 ? 1 : 3), pad.left - 2, y + 3);
@@ -778,20 +763,20 @@ function TradingChart({ signal }) {
       });
       ctx.stroke();
     };
-    drawLine(sma50, "rgba(255,214,0,0.7)");
-    drawLine(sma20, "rgba(0,229,255,0.85)");
+    drawLine(sma50, C.gold);
+    drawLine(sma20, C.accent);
 
     ohlcv.forEach((c, i) => {
       const x = pad.left + (i / ohlcv.length) * cw + bW * 0.1;
       const cx2 = x + bW / 2;
       const isUp = c.c >= c.o;
-      ctx.strokeStyle = isUp ? "#00e676" : "#ff3d71";
+      ctx.strokeStyle = isUp ? C.buy : C.sell;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(cx2, yS(c.h));
       ctx.lineTo(cx2, yS(c.l));
       ctx.stroke();
-      ctx.fillStyle = isUp ? "rgba(0,230,118,0.85)" : "rgba(255,61,113,0.85)";
+      ctx.fillStyle = isUp ? C.buy : C.sell;
       const top = yS(Math.max(c.o, c.c));
       const ht = Math.max(1, yS(Math.min(c.o, c.c)) - top);
       ctx.fillRect(x, top, bW, ht);
@@ -824,13 +809,13 @@ function TradingChart({ signal }) {
         const label = dayOf(c) !== lastDay ? `${fmtDate(c)} ${fmtTime(c)}` : fmtTime(c);
         const x = Math.min(Math.max(candleX(i), pad.left + ctx.measureText(label).width / 2), W - pad.right - ctx.measureText(label).width / 2);
         if (x - ctx.measureText(label).width / 2 < lastRight + 6) continue;
-        ctx.strokeStyle = "#4a6070";
+        ctx.strokeStyle = C.muted;
         ctx.lineWidth = 0.5;
         ctx.beginPath();
         ctx.moveTo(candleX(i), pad.top + ch);
         ctx.lineTo(candleX(i), pad.top + ch + 3);
         ctx.stroke();
-        ctx.fillStyle = "#4a6070";
+        ctx.fillStyle = C.muted;
         ctx.fillText(label, x, H - 4);
         lastDay = dayOf(c);
         lastRight = x + ctx.measureText(label).width / 2;
@@ -845,7 +830,7 @@ function TradingChart({ signal }) {
     ctx.lineTo(W - pad.right, yS(cp));
     ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle = "#00e5ff";
+    ctx.fillStyle = C.accent;
     ctx.font = "bold 8px monospace";
     ctx.textAlign = "right";
     ctx.fillText("$" + cp.toLocaleString(undefined, { maximumFractionDigits: 2 }), pad.left - 1, yS(cp) + 3);
@@ -862,7 +847,7 @@ function TradingChart({ signal }) {
     const rp = { top: 4, right: 8, bottom: 12, left: 52 };
     const rcw = RW - rp.left - rp.right;
     const rch = RH - rp.top - rp.bottom;
-    rc.fillStyle = "#080c12";
+    rc.fillStyle = C.chart;
     rc.fillRect(0, 0, RW, RH);
 
     [30, 70].forEach(lvl => {
@@ -889,18 +874,22 @@ function TradingChart({ signal }) {
         const y = rp.top + rch - (v / 100) * rch;
         idx === 0 ? rc.moveTo(x, y) : rc.lineTo(x, y);
       });
-      rc.strokeStyle = "#c084fc";
+      rc.strokeStyle = C.inst;
       rc.lineWidth = 1.5;
       rc.stroke();
       const lr = rv[rv.length - 1].v;
-      rc.fillStyle = lr > 70 ? "#ff3d71" : lr < 30 ? "#00e676" : "#c084fc";
+      rc.fillStyle = lr > 70 ? C.sell : lr < 30 ? C.buy : C.inst;
       rc.font = "bold 8px monospace";
       rc.textAlign = "right";
       rc.fillText("RSI " + lr.toFixed(0), rp.left - 2, rp.top + rch - (lr / 100) * rch + 3);
     }
   }, [signal]);
 
-  useEffect(() => { const t = setTimeout(draw, 60); return () => clearTimeout(t); }, [draw]);
+  useEffect(() => {
+    const t = setTimeout(draw, 60);
+    window.addEventListener("apex-theme-change", draw);
+    return () => { clearTimeout(t); window.removeEventListener("apex-theme-change", draw); };
+  }, [draw]);
   useEffect(() => {
     const ro = new ResizeObserver(() => draw());
     if (priceRef.current) ro.observe(priceRef.current);
@@ -908,11 +897,11 @@ function TradingChart({ signal }) {
   }, [draw]);
 
   return (
-    <div style={{ background: "#080c12", border: `1px solid ${C.border}`, borderRadius: 4, overflow: "hidden", marginTop: 10 }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "6px 10px", borderBottom: `1px solid ${C.border}`, background: "rgba(0,0,0,0.3)" }}>
+    <div style={{ background: C.chart, border: `1px solid ${C.border}`, borderRadius: 4, overflow: "hidden", marginTop: 10 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "6px 10px", borderBottom: `1px solid ${C.border}`, background: C.overlay }}>
         <span style={{ fontSize: 9, color: C.muted }}>📈 {signal.asset} · {signal.chartInterval || "20D"}{signal.ohlcv?.length && signal.ohlcv.every(c => Number.isFinite(c.t)) ? ` · times ${new Intl.DateTimeFormat(undefined, { timeZoneName: "short" }).formatToParts(new Date()).find(p => p.type === "timeZoneName")?.value || "local"}` : ""}</span>
         <div style={{ display: "flex", gap: 10, fontSize: 8 }}>
-          {[["#00e5ff", "SMA20"], ["#ffd600", "SMA50"], ["#c084fc", "RSI"]].map(([col, lbl]) => (
+          {[[C.accent, "SMA20"], [C.gold, "SMA50"], [C.inst, "RSI"]].map(([col, lbl]) => (
             <span key={lbl}>
               <span style={{ display: "inline-block", width: 6, height: 2, background: col, verticalAlign: "middle", marginRight: 3 }} />
               <span style={{ color: C.muted }}>{lbl}</span>
@@ -922,7 +911,7 @@ function TradingChart({ signal }) {
       </div>
       <canvas ref={priceRef} role="img" aria-label={`${signal.asset} candlestick chart with SMA20 and SMA50`} style={{ display: "block", width: "100%", height: 160 }} />
       <canvas ref={rsiRef} role="img" aria-label={`${signal.asset} RSI chart`} style={{ display: "block", width: "100%", height: 50, borderTop: `1px solid ${C.border}` }} />
-      <div style={{ display: "flex", gap: 10, padding: "5px 10px", borderTop: `1px solid ${C.border}`, fontSize: 9, flexWrap: "wrap", background: "rgba(0,0,0,0.2)" }}>
+      <div style={{ display: "flex", gap: 10, padding: "5px 10px", borderTop: `1px solid ${C.border}`, fontSize: 9, flexWrap: "wrap", background: C.overlaySoft }}>
         <span style={{ color: C.muted }}>PATTERN: <span style={{ color: C.accent }}>{signal.patterns || "—"}</span></span>
         <span style={{ color: C.muted }}>TREND: <span style={{ color: signal.trend === "UPTREND" ? C.buy : signal.trend === "DOWNTREND" ? C.sell : C.hold }}>{signal.trend === "UPTREND" ? "↑" : signal.trend === "DOWNTREND" ? "↓" : "→"} {signal.trend || "—"}</span></span>
         <span style={{ color: C.muted }}>RSI: <span style={{ color: (signal.rsi ?? 50) > 70 ? C.sell : (signal.rsi ?? 50) < 30 ? C.buy : C.text }}>{signal.rsi == null ? "—" : signal.rsi.toFixed(0)}{(signal.rsi ?? 50) > 70 ? " ⚠" : (signal.rsi ?? 50) < 30 ? " ⚡" : ""}</span></span>
@@ -1034,7 +1023,7 @@ function EntryDiagram({ signal }) {
     ...style,
     ...(raisedPart === part ? {
       paintOrder: "stroke",
-      stroke: "#080c12",
+      stroke: C.chart,
       strokeWidth: 2.6,
       strokeLinejoin: "round",
     } : {}),
@@ -1151,8 +1140,8 @@ function EntryDiagram({ signal }) {
   ];
 
   return (
-    <div style={{ background: "#080c12", border: `1px solid ${C.border}`, borderRadius: 4, overflow: "hidden", marginTop: 10 }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "6px 10px", borderBottom: `1px solid ${C.border}`, background: "rgba(0,0,0,0.3)" }}>
+    <div style={{ background: C.chart, border: `1px solid ${C.border}`, borderRadius: 4, overflow: "hidden", marginTop: 10 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "6px 10px", borderBottom: `1px solid ${C.border}`, background: C.overlay }}>
         <span style={{ fontSize: 9, color: C.muted }}>📐 {signal.asset} · Entry Diagram · {action}</span>
         <span style={{ fontSize: 9, color: accentColor, fontWeight: 700 }}>{isBuy ? "BUY" : "SELL"} SETUP</span>
       </div>
@@ -1295,7 +1284,7 @@ function InfoPopup({ help, align = "left" }) {
             width: 280,
             maxWidth: "min(280px, calc(100vw - 44px))",
             zIndex: 50,
-            background: "#0b1017",
+            background: C.panel,
             border: `1px solid ${C.border}`,
             borderRadius: 8,
             boxShadow: "0 14px 40px rgba(0,0,0,0.48)",
@@ -1410,13 +1399,13 @@ function InstitutionalPanel({ flow }) {
         {(flow.institutionalOwnership || flow["13fChange"]) && (
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
             {flow.institutionalOwnership && (
-              <div style={{ background: "rgba(0,0,0,0.2)", borderRadius: 3, padding: "7px 9px" }}>
+              <div style={{ background: C.overlaySoft, borderRadius: 3, padding: "7px 9px" }}>
                 <div style={{ fontSize: 8, color: C.inst, textTransform: "uppercase", marginBottom: 3 }}>Inst. Ownership</div>
                 <div style={{ fontSize: 10, color: C.text }}>{flow.institutionalOwnership}</div>
               </div>
             )}
             {flow["13fChange"] && (
-              <div style={{ background: "rgba(0,0,0,0.2)", borderRadius: 3, padding: "7px 9px" }}>
+              <div style={{ background: C.overlaySoft, borderRadius: 3, padding: "7px 9px" }}>
                 <div style={{ fontSize: 8, color: C.inst, textTransform: "uppercase", marginBottom: 3 }}>13F Change</div>
                 <div style={{ fontSize: 10, color: C.text }}>{flow["13fChange"]}</div>
               </div>
@@ -1466,7 +1455,7 @@ function SignalCard({ signal, leverage, budget, riskPct }) {
               <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: "0.1em" }}>R:R</div>
               <div className="mono" style={{ color: rrC, fontWeight: 700, fontSize: 15 }}>{rr ? `1:${rr}` : "—"}</div>
             </div>
-            <div style={{ fontWeight: 700, fontSize: 13, letterSpacing: "0.14em", padding: "7px 14px", borderRadius: 8, border: `1px solid ${ac}`, background: `${ac}22`, color: ac }}>{signal.action}</div>
+            <div style={{ fontWeight: 700, fontSize: 13, letterSpacing: "0.14em", padding: "7px 14px", borderRadius: 8, border: `1px solid ${ac}`, background: `color-mix(in srgb, ${ac} 13%, transparent)`, color: ac }}>{signal.action}</div>
           </div>
         </div>
 
@@ -1575,7 +1564,7 @@ function SignalCard({ signal, leverage, budget, riskPct }) {
 
           {ss && (
             <div style={{ border: `1px solid ${C.border}`, borderRadius: 4, overflow: "hidden" }}>
-              <div style={{ padding: "10px 12px", background: "rgba(0,0,0,0.3)", borderBottom: `1px solid ${C.border}` }}>
+              <div style={{ padding: "10px 12px", background: C.overlay, borderBottom: `1px solid ${C.border}` }}>
                 <div style={{ fontSize: 11, color: C.text, marginBottom: 8 }}>💬 {ss.headline}</div>
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                   {ss.newsFlow && <span style={{ fontSize: 8, padding: "2px 7px", border: `1px solid ${nfColor(ss.newsFlow)}`, borderRadius: 2, color: nfColor(ss.newsFlow) }}>📰 {ss.newsFlow === "NO_RECENT_DATA" ? "NO NEWS <4H" : ss.newsFlow}</span>}
@@ -2456,7 +2445,7 @@ Return ONLY valid JSON, no markdown, with one key per asset:
       <GlobalStyles />
 
       {loading && (
-        <div style={{ position: "fixed", top: 0, left: 0, right: 0, zIndex: 9999, height: 44, background: "rgba(11,15,20,0.95)", borderBottom: `1px solid ${C.border}`, display: "flex", alignItems: "center", gap: 12, padding: "0 20px", backdropFilter: "blur(10px)" }}>
+        <div style={{ position: "fixed", top: 0, left: 0, right: 0, zIndex: 9999, height: 44, background: `color-mix(in srgb, ${C.bg} 95%, transparent)`, borderBottom: `1px solid ${C.border}`, display: "flex", alignItems: "center", gap: 12, padding: "0 20px", backdropFilter: "blur(10px)" }}>
           <div style={{ width: 14, height: 14, border: `2px solid ${C.border}`, borderTopColor: C.accent, borderRadius: "50%", animation: "spin 0.8s linear infinite", flexShrink: 0 }} />
           <span style={{ fontSize: 13, color: C.accent, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: 500 }}>{loaderStep}</span>
           <div style={{ width: 100, height: 3, background: C.border, borderRadius: 2, overflow: "hidden", flexShrink: 0 }}>
@@ -2466,7 +2455,7 @@ Return ONLY valid JSON, no markdown, with one key per asset:
       )}
       {loading && <div style={{ height: 44, flexShrink: 0 }} />}
 
-      <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "14px 20px", borderBottom: `1px solid ${C.borderSoft}`, background: C.bg, flexShrink: 0 }}>
+      <header style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center", justifyContent: "space-between", padding: "14px 20px", borderBottom: `1px solid ${C.borderSoft}`, background: C.bg, flexShrink: 0 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
           <div className="eagle-anim"><Eagle size={32} /></div>
           <div>
@@ -2482,6 +2471,7 @@ Return ONLY valid JSON, no markdown, with one key per asset:
             </div>
           )}
           <div style={{ width: 8, height: 8, borderRadius: "50%", background: C.buy, boxShadow: `0 0 8px ${C.buy}`, animation: "pulse 2s infinite" }} />
+          <ThemeToggle />
           <button onClick={onLogout} style={{ padding: "6px 12px", background: "transparent", border: `1px solid ${C.border}`, color: C.textDim, fontSize: 12, borderRadius: 6, cursor: "pointer", fontWeight: 500 }}>Sign out</button>
         </div>
       </header>
@@ -2514,7 +2504,7 @@ Return ONLY valid JSON, no markdown, with one key per asset:
                 <div className="eagle-anim" style={{ opacity: 0.45 }}><Eagle size={64} /></div>
                 <div style={{ fontFamily: FONT_DISPLAY, fontSize: 22, fontWeight: 700, color: C.text, letterSpacing: "0.04em" }}>Select assets &amp; analyze</div>
                 <div style={{ fontSize: 14, color: C.textDim, lineHeight: 1.7, maxWidth: 320 }}>{isLocal ? "Pick up to 8 tickers in Settings, then analyze. APEX fetches the latest available market data before submitting it to your local worker." : "Go to Settings, pick tickers and risk parameters, then run the analysis. A Claude Haiku grader verifies every result before showing it."}</div>
-                <button onClick={() => setTab("settings")} style={{ padding: "12px 28px", background: C.accent, color: "#001318", border: "none", fontWeight: 700, fontSize: 14, letterSpacing: "0.06em", borderRadius: 10, cursor: "pointer" }}>⚙ Open Settings</button>
+                <button onClick={() => setTab("settings")} style={{ padding: "12px 28px", background: C.accent, color: C.onAccent, border: "none", fontWeight: 700, fontSize: 14, letterSpacing: "0.06em", borderRadius: 10, cursor: "pointer" }}>⚙ Open Settings</button>
               </div>
             )}
             <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -2594,7 +2584,7 @@ Return ONLY valid JSON, no markdown, with one key per asset:
               style={{
                 width: "100%", padding: "16px",
                 background: loading || !selectedAssets.length ? C.surface : C.accent,
-                color: loading || !selectedAssets.length ? C.muted : "#001318",
+                color: loading || !selectedAssets.length ? C.muted : C.onAccent,
                 border: "none", fontWeight: 700, fontSize: 14, letterSpacing: "0.14em",
                 cursor: loading || !selectedAssets.length ? "not-allowed" : "pointer",
                 borderRadius: 10, textTransform: "uppercase",
@@ -2648,7 +2638,7 @@ Return ONLY valid JSON, no markdown, with one key per asset:
                       {s.currentPrice > 0 && <div className="mono" style={{ fontSize: 12, color: C.accent, marginTop: 2 }}>${s.currentPrice.toLocaleString(undefined, { maximumFractionDigits: 2 })}</div>}
                       {s.institutionalFlow && <div style={{ fontSize: 11, color: C.inst, marginTop: 2 }}>🏛 {s.institutionalFlow.overallBias} · Score: {s.institutionalFlow.flowScore}</div>}
                     </div>
-                    <div style={{ fontSize: 12, padding: "5px 12px", borderRadius: 6, fontWeight: 700, background: `${c}22`, color: c, border: `1px solid ${c}`, letterSpacing: "0.05em" }}>{s.action}</div>
+                    <div style={{ fontSize: 12, padding: "5px 12px", borderRadius: 6, fontWeight: 700, background: `color-mix(in srgb, ${c} 13%, transparent)`, color: c, border: `1px solid ${c}`, letterSpacing: "0.05em" }}>{s.action}</div>
                   </div>
                 );
               })}
@@ -2656,7 +2646,7 @@ Return ONLY valid JSON, no markdown, with one key per asset:
         )}
       </div>
 
-      <nav style={{ position: "fixed", bottom: 0, left: 0, right: 0, display: "flex", alignItems: "stretch", background: "rgba(11,15,20,0.95)", borderTop: `1px solid ${C.borderSoft}`, backdropFilter: "blur(12px)", zIndex: 100, paddingBottom: "env(safe-area-inset-bottom,0px)" }}>
+      <nav style={{ position: "fixed", bottom: 0, left: 0, right: 0, display: "flex", alignItems: "stretch", background: `color-mix(in srgb, ${C.bg} 95%, transparent)`, borderTop: `1px solid ${C.borderSoft}`, backdropFilter: "blur(12px)", zIndex: 100, paddingBottom: "env(safe-area-inset-bottom,0px)" }}>
         {[{ id: "signals", icon: "📊", label: "Signals" }, { id: "settings", icon: "⚙️", label: "Settings" }, { id: "log", icon: "📋", label: "Portfolio" }].map(({ id, icon, label }) => {
           const active = tab === id;
           return (
@@ -2668,8 +2658,8 @@ Return ONLY valid JSON, no markdown, with one key per asset:
           );
         })}
         <button onClick={runAnalysis} disabled={loading} style={{ flex: 1.3, padding: "10px 0", background: loading ? C.surface : C.accent, border: "none", cursor: loading ? "not-allowed" : "pointer", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 2, margin: "6px 6px", borderRadius: 8, transition: "background 0.15s" }}>
-          <span style={{ fontSize: 16, color: loading ? C.muted : "#001318" }}>{loading ? "⏳" : "▶"}</span>
-          <span style={{ fontSize: 11, color: loading ? C.muted : "#001318", fontWeight: 700, letterSpacing: "0.08em" }}>{loading ? "WORKING" : "ANALYZE"}</span>
+          <span style={{ fontSize: 16, color: loading ? C.muted : C.onAccent }}>{loading ? "⏳" : "▶"}</span>
+          <span style={{ fontSize: 11, color: loading ? C.muted : C.onAccent, fontWeight: 700, letterSpacing: "0.08em" }}>{loading ? "WORKING" : "ANALYZE"}</span>
         </button>
       </nav>
     </div>

@@ -62,7 +62,7 @@
   outline: none;
   background: var(--worker-surface);
   color: var(--worker-text);
-  color-scheme: dark;
+  color-scheme: inherit;
   font-family: inherit;
   font-size: 14px;
   font-weight: 400;
@@ -110,7 +110,7 @@
 .worker-connect__submit {
   border: 1px solid transparent;
   background: var(--worker-accent);
-  color: #001318;
+  color: var(--apex-on-accent);
   transition: opacity 0.15s;
 }
 
