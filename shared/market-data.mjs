@@ -109,6 +109,7 @@ export async function fetchMarketSnapshot(assets, { fetchImpl = fetch, signal, p
   const newsSources = [
     { name: "CNBC", url: "https://www.cnbc.com/finance/", path: "/__market_cnbc" },
     { name: "MarketWatch", url: "https://www.marketwatch.com/", path: "/__market_marketwatch" },
+    { name: "InvestingLive", url: "https://investinglive.com/", path: "/__market_investinglive" },
   ];
   const marketNewsPromise = Promise.all(newsSources.map(async source => {
     try {

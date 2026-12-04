@@ -37,6 +37,12 @@ export default defineConfig(({ mode }) => {
       headers: { "User-Agent": "Mozilla/5.0" },
       rewrite: () => "/public/rss/mw_topstories",
     },
+    "/__market_investinglive": {
+      target: "https://investinglive.com",
+      changeOrigin: true,
+      headers: { "User-Agent": "Mozilla/5.0" },
+      rewrite: () => "/feed/technicalanalysis/",
+    },
   };
   return {
     plugins: [react()],
