@@ -1,0 +1,65 @@
+:root {
+  color-scheme: dark;
+  --apex-bg: #0b0f14;
+  --apex-surface: #11161d;
+  --apex-panel: #161c24;
+  --apex-panel-hi: #1c232d;
+  --apex-border: #222b37;
+  --apex-border-soft: #1a212b;
+  --apex-accent: #00e5ff;
+  --apex-accent-dim: rgba(0,229,255,0.12);
+  --apex-buy: #22d39a;
+  --apex-sell: #ff5c7c;
+  --apex-hold: #f0c14b;
+  --apex-gold: #f0c14b;
+  --apex-text: #dde6f0;
+  --apex-text-dim: #9aabbc;
+  --apex-muted: #6a7c8e;
+  --apex-inst: #7d92dc;
+  --apex-chart: #080c12;
+  --apex-on-accent: #001318;
+  --apex-overlay: rgba(0,0,0,0.3);
+  --apex-overlay-soft: rgba(0,0,0,0.2);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --apex-bg: #f3f6fa;
+  --apex-surface: #ffffff;
+  --apex-panel: #ffffff;
+  --apex-panel-hi: #eaf0f6;
+  --apex-border: #c8d3df;
+  --apex-border-soft: #e0e7ef;
+  --apex-accent: #00798c;
+  --apex-accent-dim: rgba(0,121,140,0.10);
+  --apex-buy: #087b56;
+  --apex-sell: #c12d4c;
+  --apex-hold: #8c6500;
+  --apex-gold: #8c6500;
+  --apex-text: #172b3e;
+  --apex-text-dim: #465e74;
+  --apex-muted: #5d7082;
+  --apex-inst: #5265af;
+  --apex-chart: #f8fafc;
+  --apex-on-accent: #ffffff;
+  --apex-overlay: rgba(0,0,0,0.025);
+  --apex-overlay-soft: rgba(0,0,0,0.015);
+}
+
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 8px 12px;
+  border: 1px solid var(--apex-border);
+  border-radius: 8px;
+  background: var(--apex-surface);
+  color: var(--apex-text);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.theme-toggle:hover { background: var(--apex-panel-hi); border-color: var(--apex-accent); }
+.theme-toggle--floating { position: fixed; top: 16px; right: 16px; z-index: 100; }

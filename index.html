@@ -5,34 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>APEX Eagle — AI Trading Co-Pilot</title>
     <meta name="description" content="AI-powered day trading signals — user-managed watchlist, Gemini-driven analysis." />
-    <link rel="stylesheet" href="/assets/index-DuuF1Qdq.css">
-    <link rel="stylesheet" href="/assets/index-light.css">
   </head>
   <body>
     <div id="root"></div>
-    <button id="theme-toggle">Toggle Light Mode</button>
     <script type="module" src="/src/main.jsx"></script>
-    <script>
-      const themeToggle = document.getElementById('theme-toggle');
-      const currentTheme = localStorage.getItem('theme') || 'dark';
-
-      if (currentTheme === 'light') {
-        document.documentElement.classList.add('light-theme');
-      } else {
-        document.documentElement.classList.add('dark-theme');
-      }
-
-      themeToggle.addEventListener('click', () => {
-        if (document.documentElement.classList.contains('light-theme')) {
-          document.documentElement.classList.remove('light-theme');
-          document.documentElement.classList.add('dark-theme');
-          localStorage.setItem('theme', 'dark');
-        } else {
-          document.documentElement.classList.remove('dark-theme');
-          document.documentElement.classList.add('light-theme');
-          localStorage.setItem('theme', 'light');
-        }
-      });
-    </script>
   </body>
 </html>

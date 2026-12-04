@@ -55,7 +55,7 @@ export default function WorkerConnectionForm({ theme: C, onConnect, connection }
         const provider = await loadCaptcha(cfg.provider);
         if (!active) return;
         const widget = provider.render(captchaNode.current, {
-          sitekey: cfg.sitekey, theme: "dark",
+          sitekey: cfg.sitekey, theme: document.documentElement.dataset.theme || "dark",
           callback: token => { if (active) setCaptchaToken(token); },
           "expired-callback": () => { if (active) setCaptchaToken(null); },
           "error-callback": () => {
